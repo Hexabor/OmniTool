@@ -191,9 +191,9 @@
                 <button class="wf-chip wf-llegando" data-filter="llegando">Llegando <span class="wf-count" data-count="llegando">0</span></button>
                 <button class="wf-chip wf-recibido" data-filter="recibido">Recibido <span class="wf-count" data-count="recibido">0</span></button>
                 <button class="wf-chip wf-entregado" data-filter="entregado">Entregado <span class="wf-count" data-count="entregado">0</span></button>
-                <button class="wf-chip wf-fallido" data-filter="fallido">Fallido <span class="wf-count" data-count="fallido">0</span></button>
+                <button class="wf-chip wf-fallido" data-filter="fallido" title="Fallidos por decidir: generar nuevo intento o cerrar sin reintento">Fallido <span class="wf-chip-hint">por decidir</span> <span class="wf-count" data-count="fallido">0</span></button>
                 <span class="wf-divider" aria-hidden="true"></span>
-                <button class="wf-chip wf-cerrado" data-filter="cerrado" title="Casos cerrados y sus fallidos históricos">
+                <button class="wf-chip wf-cerrado" data-filter="cerrado" title="Casos completados, abandonados y fallidos ya resueltos">
                     <svg class="wf-chip-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M21 8v13H3V8"/>
                         <path d="M1 3h22v5H1z"/>
@@ -219,6 +219,14 @@
                     </svg>
                     Nueva garantía
                 </button>
+            </div>
+            <!-- Sub-filtro de Cerrado: cómo acabó cada caso (solo visible en la pestaña Cerrado) -->
+            <div class="warranty-subfilters" id="warrantySubFilters" hidden>
+                <span class="wsf-label">Cómo acabó</span>
+                <button class="wf-chip wf-sub" data-sub="all">Todas <span class="wf-count" data-count="closed-all">0</span></button>
+                <button class="wf-chip wf-sub wf-sub-completada" data-sub="completada">Completadas <span class="wf-count" data-count="closed-completada">0</span></button>
+                <button class="wf-chip wf-sub wf-sub-abandonada" data-sub="abandonada" title="El cliente no recogió el artículo y salió a la venta">Abandonadas <span class="wf-count" data-count="closed-abandonada">0</span></button>
+                <button class="wf-chip wf-sub wf-sub-fallida" data-sub="fallida" title="Fallidos reintentados o cerrados sin reintento">Fallidas <span class="wf-count" data-count="closed-fallida">0</span></button>
             </div>
         </div>
 
@@ -329,6 +337,7 @@
     <script src="js/stores.js"></script>
     <script src="js/changelog.js"></script>
     <script src="js/app.js"></script>
+    <script src="js/guide.js"></script>
     <script src="js/warranty.js"></script>
 </body>
 </html>

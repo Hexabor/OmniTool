@@ -454,6 +454,125 @@ body {
 .changelog-entry-icon.type-improve { color: var(--color-primary); }
 .changelog-entry-icon.type-ui { color: var(--color-secondary); }
 
+/* === Guía de uso (reusa el panel de Novedades) === */
+.guide-panel {
+    width: 680px;
+    height: 80vh;
+}
+.guide-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding: 0.9rem 1.25rem;
+    border-bottom: 1px solid var(--color-border);
+}
+.guide-search {
+    width: 100%;
+    font-family: inherit;
+    font-size: 0.85rem;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface);
+    color: var(--color-text);
+}
+.guide-search:focus {
+    outline: none;
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 3px var(--color-primary-light);
+}
+.guide-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+.guide-chip {
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.25rem 0.65rem;
+    border-radius: 999px;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-text-light);
+    cursor: pointer;
+}
+.guide-chip:hover { border-color: var(--color-primary); color: var(--color-primary); }
+.guide-chip.active {
+    background: var(--color-primary);
+    border-color: var(--color-primary);
+    color: #fff;
+}
+.guide-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    flex: 1;
+}
+.guide-entry {
+    background: var(--color-border-light);
+    border-radius: var(--radius-sm);
+}
+.guide-entry summary {
+    cursor: pointer;
+    padding: 0.55rem 0.75rem;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--color-text);
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    list-style: none;
+}
+.guide-entry summary::-webkit-details-marker { display: none; }
+.guide-entry summary::before {
+    content: '›';
+    color: var(--color-primary);
+    font-weight: 700;
+    transition: transform 0.15s;
+    flex-shrink: 0;
+}
+.guide-entry[open] summary::before { transform: rotate(90deg); }
+.guide-entry summary:hover { color: var(--color-primary); }
+.guide-entry-section {
+    margin-left: auto;
+    flex-shrink: 0;
+    font-size: 0.62rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--color-primary);
+    background: var(--color-primary-light);
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+}
+.guide-entry ol {
+    margin: 0;
+    padding: 0 0.9rem 0.7rem 2.1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--color-text);
+}
+.guide-entry mark {
+    background: #fef08a;
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 1px;
+}
+.guide-count {
+    font-size: 0.72rem;
+    color: var(--color-text-lighter);
+}
+.guide-empty {
+    font-size: 0.82rem;
+    color: var(--color-text-light);
+    text-align: center;
+    padding: 2rem 1rem;
+}
+
 /* Topbar changelog button */
 .btn-changelog {
     background: none;

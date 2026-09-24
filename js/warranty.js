@@ -11,6 +11,7 @@ const MAX_BOTTOM_RATIO = 0.9;
 let _state = {
     items: [],
     filter: 'all',
+    closedSub: 'all', // sub-filtro de la pestaña Cerrado: all / completada / abandonada / fallida
     search: '',
     sortKey: 'requestDate',
     sortDir: 'desc',
@@ -110,10 +111,73 @@ function getChainLeaf(item) {
     }
 }
 
-// A case is "resolved" when its chain leaf is cerrado. This means both the
-// cerrado item and any fallido ancestors belong to the resolved bucket.
+// Walk the chain backwards (retryOfId) and return the previous attempts,
+// oldest first. Guards against cycles from bad manual links.
+function getChainAncestors(item) {
+    const out = [];
+    const seen = new Set([item.id]);
+    let current = item;
+    while (current.retryOfId) {
+        const parent = getItem(current.retryOfId);
+        if (!parent || seen.has(parent.id)) break;
+        seen.add(parent.id);
+        out.unshift(parent);
+        current = parent;
+    }
+    return out;
+}
+
+// A case is "resolved" (lives in the Cerrado tab) when it no longer needs
+// action: its chain ended in cerrado or in a fallido closed without retry,
+// or it's a fallido that already has a newer attempt carrying the case.
 function isResolved(item) {
-    return getChainLeaf(item).status === 'cerrado';
+    const leaf = getChainLeaf(item);
+    if (leaf.status === 'cerrado') return true;
+    if (leaf.status === 'fallido' && leaf.archived) return true;
+    return item.status === 'fallido' && hasRetryChild(item);
+}
+
+// How a resolved item ended, for the Cerrado tab: completada / abandonada / fallida
+function closeOutcome(it) {
+    if (it.status === 'cerrado') return it.closeReason === 'abandono' ? 'abandonada' : 'completada';
+    return 'fallida';
+}
+
+// Resolution recorded when a fallido is closed without a new attempt
+const ARCHIVE_REASONS = {
+    voucher: 'Refund (voucher)',
+    cash: 'Refund (cash)',
+    none: 'Solución no especificada',
+};
+
+// Garantías that could be linked to `it` after the fact (a new attempt that was
+// created separately instead of via "Generar nuevo intento").
+// From a pending fallido → later garantías with no previous attempt.
+// From any other garantía without previous attempt → earlier pending fallidos.
+// Items that look like the same article (UMID / Box ID / Box Name) go first.
+function linkCandidates(it) {
+    const norm = s => (s || '').trim().toLowerCase();
+    const sameArticle = x =>
+        (norm(it.umid) && norm(x.umid) === norm(it.umid)) ||
+        (norm(it.boxId) && norm(x.boxId) === norm(it.boxId)) ||
+        (norm(it.boxName) && norm(x.boxName) === norm(it.boxName));
+    let list;
+    if (it.status === 'fallido') {
+        if (it.archived || hasRetryChild(it)) return [];
+        const ancestorIds = new Set(getChainAncestors(it).map(x => x.id));
+        list = _state.items.filter(x =>
+            x.id !== it.id && !x.retryOfId && !ancestorIds.has(x.id) &&
+            !(x.status === 'fallido' && x.archived) &&
+            (x.requestDate || '') >= (it.requestDate || ''));
+    } else {
+        if (it.retryOfId) return [];
+        list = _state.items.filter(x =>
+            x.id !== it.id && x.status === 'fallido' && !x.archived && !hasRetryChild(x) &&
+            (x.requestDate || '') <= (it.requestDate || ''));
+    }
+    return list
+        .map(x => ({ item: x, match: sameArticle(x) }))
+        .sort((a, b) => (b.match - a.match) || (b.item.requestDate || '').localeCompare(a.item.requestDate || ''));
 }
 
 // Orden de progresión del estado, de menos a más finalizado. El flujo normal
@@ -152,7 +216,13 @@ function revertTarget(it) {
         return { status: 'recibido', clear: ['deliveredDate', 'deliveredBy'] };
     }
     if (it.status === 'cerrado') {
+        if (it.closeReason === 'abandono') {
+            return { status: 'recibido', clear: ['closedDate', 'closedBy', 'closeReason', 'closeNote'] };
+        }
         return { status: 'entregado', clear: ['closedDate', 'closedBy'] };
+    }
+    if (it.status === 'fallido' && it.archived) {
+        return { status: 'fallido', label: 'Reabrir fallido', clear: ['archived', 'archivedDate', 'archivedBy', 'archiveReason', 'archiveNote'] };
     }
     if (it.status === 'fallido') {
         let prev = 'pedido';
@@ -334,10 +404,11 @@ function applyFilters() {
         // Todos = activos (cadenas no resueltas — leaf no es cerrado)
         items = items.filter(it => !isResolved(it));
     } else if (f === 'cerrado') {
-        // Cerrado = cadenas resueltas (el cerrado + sus fallidos antecesores)
-        items = items.filter(it => isResolved(it));
+        // Cerrado = casos resueltos, opcionalmente por cómo acabaron
+        items = items.filter(it => isResolved(it) &&
+            (_state.closedSub === 'all' || closeOutcome(it) === _state.closedSub));
     } else if (f === 'fallido') {
-        // Sólo fallidos activos — si el chain ya acabó en cerrado, van a "Cerrado"
+        // Sólo fallidos por decidir — los reintentados o cerrados sin reintento van a "Cerrado"
         items = items.filter(it => it.status === 'fallido' && !isResolved(it));
     } else {
         items = items.filter(it => it.status === f);
@@ -368,11 +439,16 @@ function applyFilters() {
 }
 
 function updateCounts() {
-    const counts = { all: 0, pedido: 0, llegando: 0, recibido: 0, entregado: 0, cerrado: 0, fallido: 0 };
+    const counts = {
+        all: 0, pedido: 0, llegando: 0, recibido: 0, entregado: 0, cerrado: 0, fallido: 0,
+        'closed-all': 0, 'closed-completada': 0, 'closed-abandonada': 0, 'closed-fallida': 0,
+    };
     _state.items.forEach(it => {
         if (it.attention) return; // fuera de la tabla mientras esté en atención especial
         if (isResolved(it)) {
             counts.cerrado++;
+            counts['closed-all']++;
+            counts['closed-' + closeOutcome(it)]++;
         } else {
             counts.all++;
             counts[it.status] = (counts[it.status] || 0) + 1;
@@ -404,10 +480,42 @@ function updateSortIndicator() {
     });
 }
 
+// Estado badge + "Nº intento" pill when the item continues a failed attempt
+function statusCell(it) {
+    const prev = getChainAncestors(it).length;
+    const pill = prev
+        ? `<span class="attempt-pill" title="${prev} intento(s) anterior(es) fallido(s)">${prev + 1}º intento</span>`
+        : '';
+    return `<span class="status-badge status-${it.status}">${statusLabel(it.status)}</span>${pill}`;
+}
+
+// "Cómo acabó" badge for resolved items, with a short detail line underneath
+function outcomeCell(it) {
+    const o = closeOutcome(it);
+    if (o === 'completada') {
+        return `<div class="outcome-cell"><span class="status-badge outcome-completada">Completada</span></div>`;
+    }
+    if (o === 'abandonada') {
+        return `<div class="outcome-cell"><span class="status-badge outcome-abandonada">Abandonada</span><span class="outcome-sub">Sale a venta</span></div>`;
+    }
+    let sub;
+    if (hasRetryChild(it)) sub = 'Reintentada';
+    else if (it.archiveReason === 'none') sub = '<span class="outcome-sub--warn">Solución no especificada</span>';
+    else sub = escapeHtml(ARCHIVE_REASONS[it.archiveReason] || 'Sin reintento');
+    return `<div class="outcome-cell"><span class="status-badge outcome-fallida">Fallida</span><span class="outcome-sub">${sub}</span></div>`;
+}
+
 function renderTable() {
     renderAttentionGrid();
     updateCounts();
     updateSortIndicator();
+    const closedView = _state.filter === 'cerrado';
+    $('warrantySubFilters').hidden = !closedView;
+    document.querySelectorAll('.wf-sub').forEach(c => {
+        c.classList.toggle('active', c.getAttribute('data-sub') === _state.closedSub);
+    });
+    const statusTh = document.querySelector('.warranty-table th[data-sort="status"]');
+    if (statusTh) statusTh.textContent = closedView ? 'Cómo acabó' : 'Estado';
     const tbody = $('warrantyTbody');
     const items = applyFilters();
     const empty = $('warrantyEmpty');
@@ -431,7 +539,7 @@ function renderTable() {
         const incomplete = !it.umid || !it.boxId;
         return `
         <tr class="${stale ? 'stale' : ''}" data-id="${it.id}">
-            <td><span class="status-badge status-${it.status}">${statusLabel(it.status)}</span></td>
+            <td>${closedView ? outcomeCell(it) : statusCell(it)}</td>
             <td class="col-copy">${copyCell(it.umid, 'UMID', incomplete)}</td>
             <td>${escapeHtml(it.boxName || '')}</td>
             <td class="col-copy">${copyCell(it.boxId, 'Box ID', incomplete)}</td>
@@ -750,7 +858,7 @@ function renderDetail() {
     wd.innerHTML = `
         <div class="wd-header">
             <div class="wd-header-left">
-                <span class="status-badge status-${it.status}">${statusLabel(it.status)}</span>
+                ${isResolved(it) ? outcomeCell(it) : statusCell(it)}
                 <span class="wd-title">${escapeHtml(it.boxName || '(sin nombre)')}</span>
             </div>
             <div class="wd-header-actions">
@@ -768,7 +876,11 @@ function renderDetail() {
         <div class="wd-body">
             ${it.attention ? renderAttentionSection(it) : ''}
             ${actions ? `<div class="wd-actions">${actions}</div>` : ''}
+            ${renderAbandonForm(it)}
+            ${renderArchiveForm(it)}
+            ${renderLinkForm(it)}
             ${retryChain}
+            ${renderAbandonSection(it)}
             ${renderRequestSection(it)}
             ${renderArrivingSection(it)}
             ${renderReceptionSection(it)}
@@ -776,6 +888,7 @@ function renderDetail() {
             ${renderDeliverySection(it)}
             ${renderDefectiveSection(it)}
             ${it.status === 'fallido' ? renderFailureSection(it) : ''}
+            ${renderArchiveSection(it)}
             ${renderCommentsSection(it)}
             <div class="wd-footer">
                 <span class="wd-meta">Creado ${fmtDateTime(it.createdAt)}</span>
@@ -815,14 +928,23 @@ function renderActions(it) {
         a.push(`<button class="btn btn-secondary btn-sm" data-action="mark-failed">Marcar fallido</button>`);
     } else if (it.status === 'recibido') {
         a.push(`<button class="btn btn-accent btn-sm" data-action="mark-delivered">Marcar entregado</button>`);
+        a.push(`<button class="btn btn-warn-soft btn-sm" data-action="abandon" title="El cliente no lo recoge: se cierra y la unidad sale a la venta">Cerrar por abandono</button>`);
     } else if (it.status === 'entregado') {
         a.push(`<button class="btn btn-accent btn-sm" data-action="close-case">Cerrar caso</button>`);
-    } else if (it.status === 'fallido') {
+    } else if (it.status === 'fallido' && !it.archived && !hasRetryChild(it)) {
         a.push(`<button class="btn btn-accent btn-sm" data-action="retry">Generar nuevo intento</button>`);
+        a.push(`<button class="btn btn-danger-soft btn-sm" data-action="archive">Cerrar sin reintento</button>`);
+    }
+    // Enlazar a mano intentos que se crearon por separado (solo si hay con qué)
+    if (!_state.editMode && linkCandidates(it).length) {
+        a.push(it.status === 'fallido'
+            ? `<button class="btn btn-secondary btn-sm" data-action="link">Vincular con intento existente</button>`
+            : `<button class="btn btn-secondary btn-sm" data-action="link">Vincular a fallido anterior</button>`);
     }
     const rev = revertTarget(it);
     if (rev && !hasRetryChild(it)) {
-        a.push(`<button class="btn btn-revert btn-sm" data-action="revert-status" title="Volver al estado anterior">← Revertir a ${statusLabel(rev.status)}</button>`);
+        const label = rev.label || `Revertir a ${statusLabel(rev.status)}`;
+        a.push(`<button class="btn btn-revert btn-sm" data-action="revert-status" title="Volver al estado anterior">← ${label}</button>`);
     }
     return a.join('');
 }
@@ -853,13 +975,119 @@ async function toggleAttention(it) {
     renderDetail();
 }
 
+// Full attempt history (backwards) plus, for a retried fallido, a jump to the live attempt
 function renderRetryChain(it) {
-    if (!it.retryOfId) return '';
-    const orig = getItem(it.retryOfId);
-    if (!orig) return '';
+    let html = '';
+    const prev = getChainAncestors(it);
+    if (prev.length) {
+        html += `<div class="wd-section" style="background:#fffbeb;border-color:#fde68a">
+            <h4>Intentos anteriores (${prev.length}) <button class="wd-section-edit" data-action="unlink" title="Quitar el vínculo con el intento anterior">Desvincular</button></h4>
+            <ul class="wd-chain">
+                ${prev.map((p, i) => `<li>
+                    <span class="attempt-pill attempt-pill--fail">${i + 1}º</span>
+                    <button class="wd-retry-link" data-action="open-item" data-target-id="${p.id}">${escapeHtml(p.sourceStore || '?')}, ${fmtDate(p.requestDate)}</button>
+                    ${p.failedReason ? `<span class="wd-chain-reason">· ${escapeHtml(p.failedReason)}</span>` : ''}
+                </li>`).join('')}
+            </ul>
+        </div>`;
+    }
+    if (it.status === 'fallido' && hasRetryChild(it)) {
+        const leaf = getChainLeaf(it);
+        html += `<div class="wd-section">
+            <h4>Se reintentó</h4>
+            <button class="wd-retry-link" data-action="open-item" data-target-id="${leaf.id}">Ir al intento vigente (${escapeHtml(leaf.sourceStore || '?')}, ${statusLabel(leaf.status).toLowerCase()})</button>
+        </div>`;
+    }
+    return html;
+}
+
+function renderAbandonForm(it) {
+    if (it.status !== 'recibido' || _state.editMode !== 'abandon') return '';
     return `<div class="wd-section" style="background:#fffbeb;border-color:#fde68a">
-        <h4 style="margin-bottom:0.3rem">Reintento de garantía anterior</h4>
-        <button class="wd-retry-link" data-action="open-retry-of">Ver intento original (${escapeHtml(orig.sourceStore || '?')}, ${fmtDate(orig.requestDate)})</button>
+        <h4 style="color:#b45309">Cerrar por abandono <button class="wd-section-edit" data-edit-cancel="abandon">Cancelar</button></h4>
+        <p class="wd-form-hint">El cliente no ha recogido el artículo. La garantía se cierra y la unidad sale a la venta.</p>
+        <div class="wd-mini-form">
+            <label>Fecha <input type="date" data-edit="closedDate" value="${todayISO()}"></label>
+            <label>Cerrado por <input type="text" data-edit="closedBy" value="" placeholder="Nombre"></label>
+            <label class="full">Nota (opcional) <textarea data-edit="closeNote" rows="2" placeholder="Ej.: 4 llamadas sin respuesta desde agosto"></textarea></label>
+            <div class="wd-mini-actions">
+                <button class="btn btn-warn-soft btn-sm" data-action="save-abandon">Cerrar por abandono</button>
+            </div>
+        </div>
+    </div>`;
+}
+
+function renderAbandonSection(it) {
+    if (it.status !== 'cerrado' || it.closeReason !== 'abandono') return '';
+    return `<div class="wd-section" style="background:#fffbeb;border-color:#fde68a">
+        <h4 style="color:#b45309">Cerrado por abandono · sale a venta</h4>
+        <div class="wd-grid">
+            <div class="wd-row"><span class="lbl">Fecha</span><span class="val">${fmtDate(it.closedDate) || '—'}</span></div>
+            <div class="wd-row"><span class="lbl">Cerrado por</span><span class="val">${escapeHtml(it.closedBy || '—')}</span></div>
+        </div>
+        ${it.closeNote ? `<div class="wd-comments" style="margin-top:0.4rem">${escapeHtml(it.closeNote)}</div>` : ''}
+    </div>`;
+}
+
+function renderArchiveForm(it) {
+    if (it.status !== 'fallido' || _state.editMode !== 'archive') return '';
+    return `<div class="wd-section" style="border-color:#fecaca">
+        <h4 style="color:#b91c1c">Cerrar sin reintento <button class="wd-section-edit" data-edit-cancel="archive">Cancelar</button></h4>
+        <p class="wd-form-hint">No se va a pedir otra unidad. El caso sale de Activas y queda en Cerrado › Fallidas.</p>
+        <div class="wd-mini-form">
+            <fieldset class="wd-radio-group full">
+                <legend>¿Cómo se resolvió con el cliente?</legend>
+                <label><input type="radio" name="archiveReason" data-edit="archiveReason" value="voucher"> Refund (voucher)</label>
+                <label><input type="radio" name="archiveReason" data-edit="archiveReason" value="cash"> Refund (cash)</label>
+                <label class="wd-radio-warn"><input type="radio" name="archiveReason" data-edit="archiveReason" value="none"> Solución no especificada <span>(evitar)</span></label>
+            </fieldset>
+            <label>Fecha <input type="date" data-edit="archivedDate" value="${todayISO()}"></label>
+            <label>Por <input type="text" data-edit="archivedBy" value="" placeholder="Nombre"></label>
+            <label class="full">Nota (opcional) <textarea data-edit="archiveNote" rows="2" placeholder="Ej.: cliente acepta vale"></textarea></label>
+            <div class="wd-mini-actions">
+                <button class="btn btn-danger-soft btn-sm" data-action="save-archive">Cerrar fallido</button>
+            </div>
+        </div>
+    </div>`;
+}
+
+function renderArchiveSection(it) {
+    if (it.status !== 'fallido' || !it.archived) return '';
+    const unspecified = it.archiveReason === 'none';
+    return `<div class="wd-section">
+        <h4>Cerrado sin reintento</h4>
+        <div class="wd-grid">
+            <div class="wd-row"><span class="lbl">Resolución</span><span class="val" ${unspecified ? 'style="color:#b45309"' : ''}>${escapeHtml(ARCHIVE_REASONS[it.archiveReason] || '—')}</span></div>
+            <div class="wd-row"><span class="lbl">Fecha</span><span class="val">${fmtDate(it.archivedDate) || '—'}</span></div>
+            <div class="wd-row"><span class="lbl">Por</span><span class="val">${escapeHtml(it.archivedBy || '—')}</span></div>
+        </div>
+        ${it.archiveNote ? `<div class="wd-comments" style="margin-top:0.4rem">${escapeHtml(it.archiveNote)}</div>` : ''}
+    </div>`;
+}
+
+function renderLinkForm(it) {
+    if (_state.editMode !== 'link') return '';
+    const cands = linkCandidates(it);
+    const fromFailed = it.status === 'fallido';
+    return `<div class="wd-section">
+        <h4>${fromFailed ? 'Vincular con el intento nuevo' : 'Vincular a un fallido anterior'} <button class="wd-section-edit" data-edit-cancel="link">Cancelar</button></h4>
+        <p class="wd-form-hint">${fromFailed
+            ? 'Elige la garantía que se pidió para sustituir a esta. Este fallido pasará a Cerrado.'
+            : 'Elige el fallido al que sustituye esta garantía. Ese fallido pasará a Cerrado.'}</p>
+        <div class="wd-mini-form">
+            ${cands.length ? `<div class="wd-link-list full">
+                ${cands.map(({ item: x, match }, i) => `<label class="wd-link-option">
+                    <input type="radio" name="linkTarget" data-edit="linkTarget" value="${x.id}" ${i === 0 ? 'checked' : ''}>
+                    <span>
+                        <span class="wd-link-name">${escapeHtml(x.boxName || '(sin nombre)')}${match ? ' <span class="wd-link-match">Mismo artículo</span>' : ''}</span>
+                        <span class="wd-link-meta">${statusLabel(x.status)} · ${escapeHtml(x.sourceStore || '?')} · pedido ${fmtDate(x.requestDate) || '—'}</span>
+                    </span>
+                </label>`).join('')}
+            </div>` : '<p class="wd-empty-line full">No hay garantías que se puedan vincular.</p>'}
+            <div class="wd-mini-actions">
+                ${cands.length ? '<button class="btn btn-accent btn-sm" data-action="save-link">Vincular</button>' : ''}
+            </div>
+        </div>
     </div>`;
 }
 
@@ -1085,7 +1313,8 @@ function renderDefectiveSection(it) {
         ? processingTypeLabel(it.processingType)
         : (it.defectiveProcessed ? processingTypeLabel(it.defectiveProcessed) : '—');
 
-    const closingBlock = (it.status === 'cerrado')
+    // Abandono tiene su propio bloque (renderAbandonSection)
+    const closingBlock = (it.status === 'cerrado' && it.closeReason !== 'abandono')
         ? `<div class="wd-grid" style="margin-top:0.5rem;padding-top:0.5rem;border-top:1px dashed var(--color-border)">
                 <div class="wd-row"><span class="lbl">Cerrado</span><span class="val">${fmtDate(it.closedDate || it.defectiveProcessedDate) || '—'}</span></div>
                 <div class="wd-row"><span class="lbl">Cerrado por</span><span class="val">${escapeHtml(it.closedBy || it.defectiveProcessedBy || '—')}</span></div>
@@ -1199,7 +1428,9 @@ function getEditValues() {
     wd.querySelectorAll('[data-edit]').forEach(el => {
         if (el.tagName === 'BUTTON') return;
         const key = el.getAttribute('data-edit');
-        if (el.type === 'checkbox') {
+        if (el.type === 'radio') {
+            if (el.checked) out[key] = el.value;
+        } else if (el.type === 'checkbox') {
             out[key] = el.checked;
         } else {
             out[key] = el.value;
@@ -1216,6 +1447,66 @@ async function handleDetailAction(e, it) {
     if (action === 'mark-received')  { beginEdit('receive'); return; }
     if (action === 'mark-delivered') { beginEdit('deliver'); return; }
     if (action === 'close-case')     { beginEdit('close'); return; }
+    if (action === 'abandon')        { beginEdit('abandon'); return; }
+    if (action === 'archive')        { beginEdit('archive'); return; }
+    if (action === 'link')           { beginEdit('link'); return; }
+
+    if (action === 'save-abandon') {
+        const v = getEditValues();
+        await saveGuarded(target => {
+            target.status = 'cerrado';
+            target.closeReason = 'abandono';
+            target.closedDate = v.closedDate || todayISO();
+            target.closedBy = (v.closedBy || '').trim();
+            target.closeNote = (v.closeNote || '').trim();
+        });
+        return;
+    }
+    if (action === 'save-archive') {
+        const v = getEditValues();
+        if (!v.archiveReason) {
+            alert('Elige cómo se resolvió con el cliente.');
+            return;
+        }
+        await saveGuarded(target => {
+            target.archived = true;
+            target.archiveReason = v.archiveReason;
+            target.archivedDate = v.archivedDate || todayISO();
+            target.archivedBy = (v.archivedBy || '').trim();
+            target.archiveNote = (v.archiveNote || '').trim();
+        });
+        return;
+    }
+
+    // Linking touches the retryOfId of whichever side is the newer attempt.
+    // Validated again against current state in case something changed meanwhile.
+    if (action === 'save-link') {
+        const v = getEditValues();
+        const cand = linkCandidates(it).find(c => c.item.id === v.linkTarget);
+        if (!cand) {
+            alert('Esa garantía ya no se puede vincular. Refresca e inténtalo de nuevo.');
+            return;
+        }
+        const child = it.status === 'fallido' ? cand.item : it;
+        const parent = it.status === 'fallido' ? it : cand.item;
+        child.retryOfId = parent.id;
+        touchUpdated(child);
+        await persist();
+        exitEdit();
+        renderTable();
+        renderDetail();
+        return;
+    }
+    if (action === 'unlink') {
+        if (!it.retryOfId) return;
+        if (!confirm('¿Quitar el vínculo con el intento anterior?\nEse fallido volverá a Activas › Fallido.')) return;
+        delete it.retryOfId;
+        touchUpdated(it);
+        await persist();
+        renderTable();
+        renderDetail();
+        return;
+    }
 
     if (action === 'revert-status') {
         const tgt = revertTarget(it);
@@ -1224,7 +1515,10 @@ async function handleDetailAction(e, it) {
             alert('No se puede revertir: este caso ya tiene un reintento generado.');
             return;
         }
-        if (!confirm(`¿Revertir esta garantía al estado "${statusLabel(tgt.status)}"?\nSe limpiarán los datos del estado actual.`)) return;
+        const question = tgt.label
+            ? `¿${tgt.label}? Volverá a Activas › ${statusLabel(tgt.status)}.`
+            : `¿Revertir esta garantía al estado "${statusLabel(tgt.status)}"?`;
+        if (!confirm(`${question}\nSe limpiarán los datos del estado actual.`)) return;
         captureEditBaseline();
         await saveGuarded(target => {
             target.status = tgt.status;
@@ -1354,8 +1648,9 @@ async function handleDetailAction(e, it) {
         });
         return;
     }
-    if (action === 'open-retry-of' && it.retryOfId) {
-        openDetail(it.retryOfId);
+    if (action === 'open-item') {
+        const targetId = e.currentTarget.getAttribute('data-target-id');
+        if (targetId && getItem(targetId)) openDetail(targetId);
         return;
     }
 
@@ -1401,11 +1696,20 @@ async function deleteItem(id) {
 // === Wiring ===
 function bindUI() {
     // Filters
-    document.querySelectorAll('.wf-chip').forEach(chip => {
+    document.querySelectorAll('.wf-chip[data-filter]').forEach(chip => {
         chip.addEventListener('click', () => {
-            document.querySelectorAll('.wf-chip').forEach(c => c.classList.remove('active'));
+            document.querySelectorAll('.wf-chip[data-filter]').forEach(c => c.classList.remove('active'));
             chip.classList.add('active');
             _state.filter = chip.getAttribute('data-filter');
+            _state.closedSub = 'all';
+            renderTable();
+        });
+    });
+
+    // Sub-filtro de Cerrado (cómo acabó)
+    document.querySelectorAll('.wf-sub').forEach(chip => {
+        chip.addEventListener('click', () => {
+            _state.closedSub = chip.getAttribute('data-sub');
             renderTable();
         });
     });

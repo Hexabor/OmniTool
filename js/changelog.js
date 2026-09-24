@@ -1,8 +1,20 @@
 const CHANGELOG = [
     {
+        date: '25/09/2026',
+        version: 'v0.22',
+        tag: 'ÚLTIMA',
+        entries: [
+            { type: 'new', text: 'Guía de uso · Nuevo botón "Guía" junto a Novedades, en todas las pantallas: explica paso a paso cómo hacer cada cosa en cada módulo y tiene buscador por palabras (da igual escribir con o sin tildes). Se abre directamente en el módulo en el que estás' },
+            { type: 'new', text: 'Garantías · "Cerrar por abandono": cuando el cliente no recoge un artículo recibido, se cierra la garantía indicando fecha, quién y una nota, y queda claro que la unidad salió a la venta' },
+            { type: 'new', text: 'Garantías · "Cerrar sin reintento" para los fallidos que no se van a volver a pedir, eligiendo cómo se resolvió con el cliente: Refund (voucher), Refund (cash) o Solución no especificada' },
+            { type: 'new', text: 'Garantías · Vincular intentos: si se pidió otra unidad por separado y no quedó enlazada al fallido, ahora se puede vincular a mano desde cualquiera de las dos garantías (salen primero las del mismo artículo). También se puede desvincular' },
+            { type: 'improve', text: 'Garantías · Los fallidos que ya tienen un nuevo intento pasan solos a Cerrado para no hacer ruido en Activas. El intento vigente muestra "2º intento", "3º intento"… y en su ficha aparece todo el historial de intentos anteriores con su motivo de fallo' },
+            { type: 'ui', text: 'Garantías · La pestaña Cerrado muestra "Cómo acabó" cada caso (Completada, Abandonada o Fallida, con su detalle) y tiene sub-filtros para ver cada tipo. El chip Fallido de Activas muestra solo los fallidos por decidir' },
+        ]
+    },
+    {
         date: '27/08/2026',
         version: 'v0.21',
-        tag: 'ÚLTIMA',
         entries: [
             { type: 'fix', text: 'Garantías · Atención especial: las tarjetas de la rejilla ahora muestran también la fecha de pedido (abajo a la derecha, junto a la tienda origen a la izquierda)' },
         ]
