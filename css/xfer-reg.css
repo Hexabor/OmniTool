@@ -1387,6 +1387,177 @@
     margin-left: 0.5rem;
 }
 
+/* === BOX ID search (pistola lectora) === */
+/* Full-width row inside the sticky .page-header, so it stays frozen with the progress bar */
+.box-search {
+    flex: 1 1 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.box-search[hidden],
+.box-search-result[hidden] { display: none; }   /* author display:flex would otherwise beat the hidden attribute */
+
+.box-search-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.box-search-row label {
+    font-weight: 600;
+    font-size: 0.82rem;
+    white-space: nowrap;
+}
+
+.box-search-input-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+
+.box-search-input-wrap svg {
+    position: absolute;
+    left: 0.65rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--color-text-lighter);
+    pointer-events: none;
+}
+
+#boxSearchInput {
+    width: 100%;
+    padding: 0.45rem 2.2rem;
+    border: 2px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font: 600 1rem ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    outline: none;
+}
+
+#boxSearchInput:focus { border-color: var(--color-primary); }
+
+#boxSearchInput::placeholder {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--color-text-lighter);
+}
+
+.box-search-clear {
+    position: absolute;
+    right: 0.4rem;
+    top: 50%;
+    transform: translateY(-50%);
+    border: 0;
+    background: none;
+    color: var(--color-text-lighter);
+    font-size: 1.2rem;
+    line-height: 1;
+    padding: 0.1rem 0.4rem;
+    cursor: pointer;
+}
+
+.box-search-clear:hover { color: var(--color-text); }
+
+.box-search-result {
+    max-height: 45vh;
+    overflow-y: auto;
+}
+
+.bs-verdict {
+    border: 1px solid;
+    border-radius: var(--radius-sm);
+    padding: 0.6rem 0.8rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.bs-ok   { background: #dcfce7; color: #166534; border-color: #86efac; }
+.bs-warn { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+.bs-bad  { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+.bs-info { background: #e2e8f0; color: #475569; border-color: #cbd5e1; }
+
+.bs-head {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-weight: 700;
+    font-size: 1rem;
+}
+
+.bs-icon {
+    width: 1.7rem;
+    height: 1.7rem;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    flex: none;
+    background: var(--color-surface);
+    font-size: 0.95rem;
+}
+
+.bs-sub { font-size: 0.85rem; }
+
+.bs-hits {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.bs-hit {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    background: var(--color-surface);
+    color: var(--color-text);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    padding: 0.45rem 0.65rem;
+}
+
+.bs-hit-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+}
+
+.bs-hit-id { font: 600 0.88rem ui-monospace, 'Cascadia Mono', Consolas, monospace; }
+.bs-hit-id mark { background: #fcd34d; color: inherit; border-radius: 2px; padding: 0 1px; }
+.bs-hit-name { font-size: 0.82rem; color: var(--color-text-light); overflow-wrap: anywhere; }
+
+.bs-hit-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.78rem;
+    color: var(--color-text-light);
+}
+
+.bs-reason {
+    display: inline-block;
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #fcd34d;
+}
+
+.bs-jump { white-space: nowrap; flex: none; }
+
+tr.bs-flash td { animation: flash-highlight 3s ease-out; }
+
 /* === Responsive header === */
 @media (max-width: 600px) {
     .file-bar-separator { display: none; }

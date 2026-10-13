@@ -226,6 +226,7 @@ btnClear.addEventListener('click', () => {
     if (!confirm('Esta acción no se puede deshacer. ¿Confirmar?')) return;
     uploadZone.classList.remove('has-file');
     fileBarActions.hidden = true;
+    syncBoxSearchBar();
     fileName.textContent = '';
     fileCount.textContent = '';
     // Reset progress display
@@ -987,6 +988,9 @@ function renderTable(groups, totalItems, savedStatuses, savedNotes, mode) {
             if (tip) tip.remove();
         });
     });
+
+    // Table was rebuilt (view switch, remote sync...) — keep the BOX ID verdict current
+    refreshBoxSearch();
 }
 
 // === Process file ===
@@ -1055,6 +1059,7 @@ function loadCSV(text, name, savedStatuses, savedNotes) {
     // Update UI — transform the upload zone into file-info mode
     uploadZone.classList.add('has-file');
     fileBarActions.hidden = false;
+    syncBoxSearchBar();
     fileName.textContent = name;
     fileCount.textContent = `${totalItems} items · ${groups.length} destinos`;
 
@@ -1186,6 +1191,7 @@ function startRealtimeSync() {
             if (_lastCSV) {
                 uploadZone.classList.remove('has-file');
                 fileBarActions.hidden = true;
+                syncBoxSearchBar();
                 if (headerProgressFill) headerProgressFill.style.width = '0';
                 if (headerProgressLabel) headerProgressLabel.textContent = '0%';
                 const pEl = document.querySelector('.header-progress-text');
@@ -1982,3 +1988,223 @@ document.addEventListener('click', (e) => {
         setTimeout(() => btn.classList.remove('copied'), 1500);
     });
 });
+
+// === BOX ID search (pistola lectora) ===
+// Read-only lookup against the loaded list: never changes statuses.
+const boxSearchBar = document.getElementById('boxSearchBar');
+const boxSearchInput = document.getElementById('boxSearchInput');
+const boxSearchClear = document.getElementById('boxSearchClear');
+const boxSearchResult = document.getElementById('boxSearchResult');
+const BS_DISCOUNT = ['Printed cover', 'Vendido en tienda', 'Ya enviado (RMA...)', 'No shipeable'];
+let _bsIndexCSV = null;
+let _bsIndex = [];
+let _bsTimer = null;
+
+function syncBoxSearchBar() {
+    boxSearchBar.hidden = fileBarActions.hidden;
+    if (boxSearchBar.hidden) clearBoxSearch();
+}
+
+// One entry per BoxID + destination, with the row keys of all its units
+function getBoxSearchIndex() {
+    if (_bsIndexCSV === _lastCSV) return _bsIndex;
+    const expanded = expandRows(parseCSV(_lastCSV || ''));
+    const itemKey = buildItemKeys(expanded);
+    const map = new Map();
+    for (const item of expanded) {
+        const boxId = (item['BoxID'] || '').trim();
+        if (!boxId) continue;
+        const dest = (item['Destination'] || '').trim();
+        const k = `${boxId}|${dest}`;
+        if (!map.has(k)) map.set(k, { boxId, norm: boxId.toUpperCase(), name: item['Box Name'] || '', dest, keys: [] });
+        map.get(k).keys.push(itemKey(item));
+    }
+    _bsIndexCSV = _lastCSV;
+    _bsIndex = [...map.values()];
+    return _bsIndex;
+}
+
+function bsStatus(key) {
+    const sel = tableOutput.querySelector(`.status-select[data-key="${CSS.escape(key)}"]`);
+    return sel ? sel.value : '';
+}
+
+function bsIsPending(status) {
+    return !status || status === 'Buscando no encontrado' || status === 'REVISAR';
+}
+
+function bsOneEditApart(a, b) {
+    if (a === b || Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, edits = 0;
+    while (i < a.length && j < b.length) {
+        if (a[i] === b[j]) { i++; j++; continue; }
+        if (++edits > 1) return false;
+        if (a.length > b.length) i++;
+        else if (b.length > a.length) j++;
+        else { i++; j++; }
+    }
+    return edits + (a.length - i) + (b.length - j) <= 1;
+}
+
+// Highlight the characters of the list ID that differ from what was scanned
+function bsDiffId(id, q) {
+    let out = '';
+    for (let i = 0; i < id.length; i++) {
+        out += id[i].toUpperCase() === q[i] ? esc(id[i]) : `<mark>${esc(id[i])}</mark>`;
+    }
+    return out;
+}
+
+function bsHit(entry, q, reason) {
+    const statuses = entry.keys.map(bsStatus);
+    const sent = statuses.filter(s => s === 'Enviado').length;
+    const chips = [...new Set(statuses)].map(statusBadge).join(' ');
+    const jumpKey = entry.keys[statuses.findIndex(s => s !== 'Enviado')] || entry.keys[0];
+    // Character highlight only makes sense when both IDs line up from the start
+    const aligned = reason && (entry.norm.length === q.length || entry.norm.startsWith(q) || q.startsWith(entry.norm));
+    return `<div class="bs-hit">
+        <div class="bs-hit-main">
+            <span class="bs-hit-id">${aligned ? bsDiffId(entry.boxId, q) : esc(entry.boxId)}</span>
+            <span class="bs-hit-name">${esc(entry.name)}</span>
+            <span class="bs-hit-meta">→ <b>${esc(entry.dest)}</b> · ${entry.keys.length} en lista · ${sent} enviada${sent === 1 ? '' : 's'} ${chips}
+                ${reason ? `<span class="bs-reason">${reason}</span>` : ''}</span>
+        </div>
+        <button class="btn btn-secondary btn-sm bs-jump" data-key="${esc(jumpKey)}">Ir a la fila</button>
+    </div>`;
+}
+
+function bsVerdict(cls, icon, title, sub, hits) {
+    boxSearchResult.innerHTML = `<div class="bs-verdict bs-${cls}" role="status">
+        <div class="bs-head"><span class="bs-icon">${icon}</span>${title}</div>
+        <div class="bs-sub">${sub}</div>
+        ${hits ? `<div class="bs-hits">${hits}</div>` : ''}
+    </div>`;
+    boxSearchResult.hidden = false;
+}
+
+function runBoxSearch() {
+    const q = boxSearchInput.value.trim().toUpperCase();
+    boxSearchClear.hidden = !q;
+    if (q.length < 3 || !_lastCSV) {
+        boxSearchResult.hidden = true;
+        boxSearchResult.innerHTML = '';
+        return;
+    }
+    const index = getBoxSearchIndex();
+
+    // 1. Exact match
+    const exact = index.filter(e => e.norm === q);
+    if (exact.length) {
+        const statuses = exact.flatMap(e => e.keys.map(bsStatus));
+        const pending = statuses.filter(bsIsPending).length;
+        const hits = exact.map(e => bsHit(e, q)).join('');
+        if (pending > 0) {
+            const dests = [...new Set(exact.map(e => e.dest))].map(esc).join(', ');
+            bsVerdict('ok', '✓', 'Sí, está en la lista',
+                `Envíalo a <b>${dests}</b>. Queda${pending === 1 ? '' : 'n'} ${pending} por enviar.`, hits);
+        } else if (statuses.every(s => s === 'Enviado')) {
+            bsVerdict('warn', '!', 'Está en la lista, pero ya está todo enviado',
+                `${statuses.length === 1 ? 'La unidad de este BOX ID ya está marcada' : `Las ${statuses.length} unidades de este BOX ID ya están marcadas`} como Enviado. Si tienes otra en la mano, no la mandes.`, hits);
+        } else {
+            const just = statuses.find(s => BS_DISCOUNT.includes(s));
+            bsVerdict('info', 'i', 'Está en la lista, pero ya está justificado',
+                `Marcado como <b>${esc(just)}</b>. Revisa antes de enviarlo.`, hits);
+        }
+        return;
+    }
+
+    // 2. Partial matches: other condition letter, truncated/longer ID, one character off
+    const qBase = baseBoxId(q);
+    const partial = [];
+    for (const e of index) {
+        let reason = '';
+        if (baseBoxId(e.norm) === qBase) {
+            const listCond = e.norm.length > qBase.length ? e.norm.slice(-1) : 'sin letra';
+            const qCond = q.length > qBase.length ? q.slice(-1) : 'sin letra';
+            reason = `Otra condición: en la lista ${listCond}, escaneado ${qCond}`;
+        } else if (q.length >= 5 && (e.norm.includes(q) || q.includes(e.norm))) {
+            reason = 'ID incompleto o más largo';
+        } else if (q.length >= 6 && bsOneEditApart(q, e.norm)) {
+            reason = 'Un carácter distinto';
+        }
+        if (reason) partial.push(bsHit(e, q, reason));
+    }
+    if (partial.length) {
+        bsVerdict('warn', '!', 'Ojo: no coincide exactamente',
+            `<b>${esc(q)}</b> no está en la lista, pero se parece a ${partial.length === 1 ? 'este artículo' : 'estos artículos'}. Comprueba la etiqueta antes de enviarlo.`,
+            partial.slice(0, 8).join(''));
+        return;
+    }
+
+    // 3. Not in the list
+    bsVerdict('bad', '✕', 'No está en la lista', `<b>${esc(q)}</b> no aparece en este Xfer. No lo envíes.`);
+}
+
+function refreshBoxSearch() {
+    if (boxSearchInput.value.trim()) runBoxSearch();
+}
+
+function clearBoxSearch() {
+    boxSearchInput.value = '';
+    runBoxSearch();
+}
+
+boxSearchInput.addEventListener('input', () => {
+    // Small debounce: a scanner types the whole code in a few ms
+    clearTimeout(_bsTimer);
+    _bsTimer = setTimeout(runBoxSearch, 150);
+});
+
+boxSearchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        clearTimeout(_bsTimer);
+        runBoxSearch();
+        boxSearchInput.select(); // next scan replaces this one
+    } else if (e.key === 'Escape') {
+        clearBoxSearch();
+    }
+});
+
+boxSearchClear.addEventListener('click', () => {
+    clearBoxSearch();
+    boxSearchInput.focus();
+});
+
+// Status changed in the table → verdict counts must follow
+tableOutput.addEventListener('change', (e) => {
+    if (e.target.classList.contains('status-select')) refreshBoxSearch();
+});
+
+boxSearchResult.addEventListener('click', (e) => {
+    const btn = e.target.closest('.bs-jump');
+    if (!btn) return;
+    const sel = tableOutput.querySelector(`.status-select[data-key="${CSS.escape(btn.dataset.key)}"]`);
+    const row = sel && sel.closest('tr');
+    if (!row) return;
+    // "Por estado" view: open the collapsed group first
+    if (row.hidden) {
+        const toggle = row.closest('tbody').querySelector('.status-toggle');
+        if (toggle) toggle.click();
+    }
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.remove('bs-flash');
+    void row.offsetWidth;
+    row.classList.add('bs-flash');
+});
+
+// A scan that lands while the focus is elsewhere (a status dropdown, the page...)
+// goes to the search box instead — otherwise it could change a dropdown's value.
+document.addEventListener('keydown', (e) => {
+    if (boxSearchBar.hidden || e.ctrlKey || e.altKey || e.metaKey || e.key.length !== 1 || e.key === ' ') return;
+    if (document.querySelector('.checker-overlay.open, .summary-overlay.open, .settings-overlay.open, .changelog-overlay.open')) return;
+    const el = document.activeElement;
+    if (el === boxSearchInput) return;
+    const typing = el && (el.tagName === 'TEXTAREA' || el.isContentEditable ||
+        (el.tagName === 'INPUT' && ['text', 'search', 'password', 'number', 'email', 'tel', 'url'].includes(el.type)));
+    if (typing) return;
+    e.preventDefault();
+    boxSearchInput.value = e.key;
+    boxSearchInput.focus();
+    boxSearchInput.dispatchEvent(new Event('input'));
+}, true);

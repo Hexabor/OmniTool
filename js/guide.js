@@ -280,6 +280,17 @@ const GUIDE_SECTIONS = [
                 tags: 'estado enviado vendido nota marcar línea progreso',
             },
             {
+                q: '¿Cómo compruebo si un artículo está en la lista antes de enviarlo?',
+                steps: [
+                    'Escanea su BOX ID con la pistola lectora (o escríbelo) en la barra <b>Buscar BOX ID</b> de arriba. No hace falta hacer clic antes: si no estás escribiendo en otro campo, el escaneo va solo al buscador.',
+                    '<b>Verde</b>: está en la lista; te dice a qué tienda va y cuántas unidades quedan por enviar.',
+                    '<b>Ámbar</b>: no coincide exactamente (otra condición A/B/C, un dígito distinto o un ID cortado) o ya está todo enviado. Comprueba la etiqueta antes de mandarlo.',
+                    '<b>Gris</b>: está en la lista pero ya justificado (Vendido en tienda, RMA…). <b>Rojo</b>: no está en la lista, no lo envíes.',
+                    '<b>Ir a la fila</b> te lleva a su línea para marcarla. Tras cada escaneo el campo queda listo para el siguiente; <b>Esc</b> lo borra.',
+                ],
+                tags: 'buscar buscador box id boxid escanear pistola lectora código barras comprobar enviar condición',
+            },
+            {
                 q: '¿Cómo cambio la forma de agrupar la lista?',
                 steps: ['Pulsa el interruptor <b>Secciones</b> para alternar entre agrupar por secciones, por tiendas o por estado.'],
                 tags: 'vista agrupar secciones tiendas estado ordenar',
