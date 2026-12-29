@@ -1,8 +1,15 @@
 const CHANGELOG = [
     {
+        date: '29/12/2026',
+        version: 'v0.24',
+        tag: 'ÚLTIMA',
+        entries: [
+            { type: 'new', text: 'Garantías · Tiendas nuevas en el desplegable de tienda origen: Badalona Magic y Valencia Nuevo Centro' },
+        ]
+    },
+    {
         date: '14/10/2026',
         version: 'v0.23',
-        tag: 'ÚLTIMA',
         entries: [
             { type: 'new', text: 'Xfer Reg · Buscador de BOX ID (idea de Rubén): escanea con la pistola lectora o escribe el BOX ID y te dice al momento si está en la lista y a qué tienda va. Si el código no coincide del todo con ninguno (otra condición A/B/C, un dígito distinto o un ID cortado), avisa en ámbar con el artículo parecido y la diferencia resaltada, para no enviar lo que no toca. También avisa si ya está todo enviado o si el artículo está justificado. Con "Ir a la fila" saltas a su línea. La barra queda fija arriba junto al progreso y no cambia ningún estado' },
         ]
